@@ -1,0 +1,71 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      # torch / pyannote / NeMo / CTranslate2 are deliberately NOT installed:
+      # the suite must prove the CPU, weight-free path works for free.
+      - name: Install runtime + dev deps
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: Lint
+        run: python -m ruff check src tests
+
+      - name: Typecheck
+        run: python -m mypy || true
+
+      - name: Test
+        run: python -m pytest -q
+
+      # Guards the config surface: a nested env var that silently stops binding
+      # would let CI pass while `docker compose up` needs gated weights.
+      - name: Weight-free boot smoke
+        env:
+          CCS_MODELS__DIARIZER: fake
+          CCS_MODELS__ASR: fake
+          CCS_MODELS__SUMMARIZER: extractive
+        run: |
+          python - <<'EOF'
+          import sys
+          sys.path.insert(0, "src")
+          from fastapi.testclient import TestClient
+          from ctcspeech.api import create_app
+          from ctcspeech.config import Settings
+
+          s = Settings()
+          assert s.models.diarizer == "fake", s.models.diarizer
+          assert s.models.asr == "fake", s.models.asr
+
+          client = TestClient(create_app())
+          r = client.get("/healthz")
+          assert r.status_code == 200, r.status_code
+          assert r.json()["diarizer"] == "fake", r.json()
+          print("weight-free boot OK:", r.json())
+          EOF
+
+      - name: Offline eval CLI smoke
+        run: python -m ctcspeech.eval --help
+
+  gpu-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build lightweight API image
+        run: docker build --target runtime -t ctcspeech-api:ci .

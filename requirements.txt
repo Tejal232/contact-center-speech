@@ -1,0 +1,18 @@
+# Core runtime. Everything here is CPU-only and installable for free: the repo must
+# import, serve and test without a single model weight being downloaded.
+# GPU/model extras live in pyproject.toml under the `gpu` and `dev` extras.
+
+fastapi>=0.111
+uvicorn[standard]>=0.30
+pydantic>=2.7
+pydantic-settings>=2.3
+python-multipart>=0.0.9
+numpy>=1.26
+redis>=5.0
+sqlalchemy>=2.0
+psycopg[binary]>=3.1
+orjson>=3.10
+
+# Development / CI (pytest, ruff, mypy, httpx, pytest-cov) is declared as the
+# `dev` extra in pyproject.toml so `pip install -r requirements.txt` stays the
+# runtime install. CI installs `.[dev]`.

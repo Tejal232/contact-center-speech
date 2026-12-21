@@ -1,0 +1,67 @@
+# Fully local and $0: no cloud resource is required to reproduce the end-to-end
+# demo. Postgres stores redacted call records, Redis backs the live transcript
+# stream and sinks. The API image uses weight-free backends, so `docker compose
+# up` needs no Hugging Face token and no GPU.
+services:
+  api:
+    build:
+      context: .
+      target: runtime
+    image: ctcspeech-api:local
+    env_file: .env
+    environment:
+      CCS_DB_URL: postgresql+psycopg://ctcs:ctcs@db:5432/ctcs
+      CCS_REDIS_URL: redis://redis:6379/0
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ctcs
+      POSTGRES_PASSWORD: ctcs
+      POSTGRES_DB: ctcs
+    ports:
+      - "5432:5432"
+    volumes:
+      - ctcs-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ctcs -d ctcs"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+
+  # Real diarization + ASR. Needs a GPU and a gated pyannote HF token in .env
+  # (HF_TOKEN); run it explicitly rather than as part of the default stack.
+  gpu-api:
+    profiles: ["gpu"]
+    build:
+      context: .
+      target: gpu
+    image: ctcspeech-api:gpu
+    env_file: .env
+    environment:
+      CCS_REDIS_URL: redis://redis:6379/0
+      CCS_DB_URL: postgresql+psycopg://ctcs:ctcs@db:5432/ctcs
+    ports:
+      - "8001:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+volumes:
+  ctcs-pg:

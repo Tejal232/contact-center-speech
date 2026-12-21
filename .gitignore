@@ -1,0 +1,53 @@
+# ---- python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.eggs/
+venv/
+.venv/
+env/
+
+# ---- tooling caches ----
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+site/
+
+# ---- secrets and local config ----
+.env
+.env.local
+*.pem
+*.key
+
+# ---- data, models and run artefacts (never commit audio: it is PII) ----
+data/
+!data/.gitkeep
+runs/
+artifacts/
+*.wav
+*.mp3
+*.flac
+*.opus
+*.rttm
+*.safetensors
+*.ckpt
+*.bin
+models/
+hf_cache/
+wandb/
+
+# ---- editors / os ----
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# ---- containers ----
+postgres_data/
+redis_data/
