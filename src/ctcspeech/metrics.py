@@ -427,7 +427,12 @@ def concatenated_minimum_speaker_error_rate(
         pick = min(pool, key=lambda hk: edit_ops(ref_tokens[rk], hyp_tokens[hk]).errors)
         mapping[rk] = pick
         pool.remove(pick)
-    return errors_for(mapping) / total_ref
+    # Hypothesis channels the mapping never reached are speech the reference
+    # does not contain, so they are insertions. Ignoring them made an
+    # over-segmented diarization score better than a correct one, which pushed
+    # cascade_cost below zero.
+    insertions = sum(len(hyp_tokens[hk]) for hk in pool)
+    return (errors_for(mapping) + insertions) / total_ref
 
 
 @dataclass(frozen=True)
