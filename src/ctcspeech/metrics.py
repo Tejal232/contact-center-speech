@@ -349,25 +349,45 @@ def relabel(hypothesis: Sequence[Segment], mapping: dict[str, str]) -> list[Segm
 
 
 def speaker_attribution_accuracy(
-    reference: Sequence[Segment], hypothesis: Sequence[Segment]
+    reference: Sequence[Segment],
+    hypothesis: Sequence[Segment],
+    *,
+    frame_ms: float = 10.0,
 ) -> float:
-    """Fraction of reference speech seconds whose hypothesis label agrees.
+    """Fraction of reference speech seconds whose dominant hypothesis label agrees.
 
     Stricter than DER for our purposes: a turn that is 0.3 s late but labelled
     correctly is a small DER hit and a big attribution risk.
+
+    Counted per frame on the same grid as DER, so the two cannot disagree about
+    who is speaking when. Scoring the *dominant* label of each frame instead of
+    the single best-overlapping segment is what makes the number about
+    attribution: a reference turn the diarizer emitted as three contiguous
+    correctly-labelled pieces used to be credited for one of them (a perfect
+    call scored 0.5556 while DER reported zero error), and a frame claimed by
+    every speaker at once used to be credited to whichever matched by luck.
+    A frame with no hypothesis claim (missed speech) and a frame whose labels tie
+    (a hedged output) are both unattributed.
     """
+    if frame_ms <= 0:
+        raise ValueError("frame_ms must be positive")
+    horizon = max([s.end for s in reference] + [s.end for s in hypothesis] + [0.0])
+    frame_s = frame_ms / 1000.0
+    n = int(horizon / frame_s) + 1
+    ref_grid = _frame_labels(reference, n, frame_s)
+    hyp_grid = _frame_labels(hypothesis, n, frame_s)
+
     total = hit = 0.0
-    for ref in reference:
-        total += ref.duration
-        if total <= 0:
+    for refs, hypos in zip(ref_grid, hyp_grid, strict=True):
+        if not refs:
             continue
-        best: tuple[float, str] | None = None
-        for hyp in hypothesis:
-            ov = ref.span.overlap_seconds(hyp.span)
-            if ov and (best is None or ov > best[0]):
-                best = (ov, hyp.speaker)
-        if best and best[1] == ref.speaker:
-            hit += best[0]
+        total += sum(refs.values())
+        if not hypos:
+            continue
+        top = max(hypos.values())
+        winners = [lab for lab, weight in hypos.items() if weight == top]
+        if len(winners) == 1 and winners[0] in refs:
+            hit += refs[winners[0]]
     return 0.0 if total == 0 else hit / total
 
 
