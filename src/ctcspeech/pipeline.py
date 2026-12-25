@@ -83,6 +83,10 @@ class LatencyMeter:
 
     `turn_latency_p95` (audio time of a turn end minus the moment its FINAL event
     was produced) is the near-utterance number the SLA story rests on.
+
+    `compute_s` is the whole call's compute, so the RTF the shed decision reads
+    covers the stages the shed would remove; a meter that only counts diarize+ASR
+    reports RTF <= limit forever.
     """
 
     stage_ms: dict[str, list[float]] = field(default_factory=lambda: defaultdict(list))
@@ -370,6 +374,12 @@ class SpeechPipeline:
 
     def _publish(self, turn: Turn, rate: int) -> list[PipelineEvent]:
         del rate
+        # Publish-path wall clock belongs to the RTF too. `feed` stops its own
+        # measurement before flushing, so without this the redactor and the LLM --
+        # the two most expensive stages, and the one the budget sheds -- were never
+        # charged, and `_maybe_summarize` compared a diarize+ASR-only ratio against
+        # `realtime_factor_limit`.
+        started = time.perf_counter()
         if self.settings.redaction.enabled:
             t0 = time.perf_counter()
             try:
@@ -378,6 +388,7 @@ class SpeechPipeline:
                 if self.settings.redaction.fail_closed:
                     # Compliance beats coverage: an unverified turn is never stored.
                     self.dropped_turns += 1
+                    self.meter.compute_s += time.perf_counter() - started
                     return []
                 raise
             self.meter.record(Stage.REDACT, (time.perf_counter() - t0) * 1000.0)
@@ -397,6 +408,7 @@ class SpeechPipeline:
                                  redactions=redactions)
         self.events.append(event)
         self.meter.turn_latency_s.append(max(0.0, self._clock - stored.end))
+        self.meter.compute_s += time.perf_counter() - started
         record = CallRecord(call_id=self._call_id, turns=(stored,),
                             summaries=(summary,) if summary else (),
                             redactions=redactions, metrics=self.meter.snapshot())
