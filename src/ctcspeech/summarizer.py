@@ -68,7 +68,10 @@ class ExtractiveSummarizer:
         return Summary(
             speaker=speaker, role=role, text=body, turn_indexes=indexes,
             model=self.name,
-            factuality=summary_factuality(body, text).score if body else 1.0,
+            # An empty body has no claims to check, so it has no grade: `Summary.factuality`
+            # is `float | None` exactly for this, and 1.0 here would tell the reviewer the
+            # summarizer produced a flawless summary when it produced nothing.
+            factuality=summary_factuality(body, text).score if body else None,
         )
 
 
@@ -143,14 +146,21 @@ def group_by_speaker(turns: Sequence[Turn], *, max_gap_s: float = 8.0,
 
 
 def per_call_digest(summaries: Sequence[Summary]) -> dict[str, object]:
-    """The record an agent closes a ticket with: outcome, commitments, open items."""
+    """The record an agent closes a ticket with: outcome, commitments, open items.
+
+    `min_factuality` is the worst *graded* summary. Ungraded ones (no text produced) are
+    skipped rather than floored to 1.0, which would hide a failed summariser, and null
+    when nothing in the call was gradeable.
+    """
     commitments = [s.text for s in summaries if s.role is Role.AGENT]
     requests = [s.text for s in summaries if s.role is Role.CUSTOMER]
     facts = " ".join(s.text for s in summaries)
+    graded = [s.factuality for s in summaries if s.factuality is not None]
     return {
         "turns_summarized": len(summaries),
         "agent_commitments": commitments,
         "customer_asks": requests,
-        "min_factuality": min((s.factuality or 1.0 for s in summaries), default=1.0),
+        "min_factuality": min(graded) if graded else None,
+        "summaries_graded": len(graded),
         "token_len": len(normalize(facts).split()),
     }

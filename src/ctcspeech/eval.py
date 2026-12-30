@@ -64,12 +64,16 @@ def load_turns(path: Path) -> dict[str, list[Turn]]:
 
 
 def score_call(ref: list[Segment], hyp: list[Segment], ref_turns: list[Turn],
-               hyp_turns: list[Turn], *, collar: float = 0.25) -> dict[str, float]:
+               hyp_turns: list[Turn], *, collar: float = 0.25) -> dict[str, float | None]:
     """One call, every stage. `ref`/`hyp` are speaker spans; the turns carry text.
 
     Cluster ids are anonymous, so the hypothesis is mapped onto the reference
     labels first (the md-eval convention): `der` then measures segmentation and
     confusion, not whether the diarizer happened to call the agent `S1`.
+
+    `summary_factuality` is null when no hypothesis turn carried text. Nothing was
+    written, so nothing was graded - a different fact from "the summary is faithful",
+    and the caller must not be able to confuse the two by averaging them.
     """
     mapping = speaker_label_mapping(ref, hyp)
     hyp_named = relabel(hyp, mapping)
@@ -83,22 +87,33 @@ def score_call(ref: list[Segment], hyp: list[Segment], ref_turns: list[Turn],
         [Segment(t.span, mapping.get(t.speaker, t.speaker)) for t in hyp_turns],
         [t.text for t in hyp_turns])
     report = cascade_report(ref_turns, hyp_turns)
-    facts = [summary_factuality(t.text, ref_text).score for t in hyp_turns if t.text]
+    facts = [summary_factuality(t.text, ref_text).score for t in hyp_turns if t.text.strip()]
     return {
         "der": der.der, "missed": der.missed, "false_alarm": der.false_alarm,
         "speaker_confusion": der.confusion,
         "sar": speaker_attribution_accuracy(ref, hyp_named),
         "wer": wer.rate, "cer": cer.rate, "cpwer": cp,
         "cascade_cost": report.cascade_cost, "summary_factuality":
-            statistics.fmean(facts) if facts else 1.0,
+            statistics.fmean(facts) if facts else None,
     }
 
 
-def aggregate(rows: Sequence[dict[str, float]]) -> dict[str, float]:
+def aggregate(rows: Sequence[dict[str, float | None]]) -> dict[str, float | None]:
+    """Mean over the calls where each metric was actually measurable.
+
+    A metric can be unmeasurable on a call (no hypothesis text to grade). Averaging that
+    as a perfect score lets system failures lift the reported number, so those rows are
+    skipped and `<key>_n` records how many calls the mean is over.
+    """
     if not rows:
         return {}
-    keys = rows[0].keys()
-    return {k: round(statistics.fmean([r[k] for r in rows]), 4) for k in keys}
+    out: dict[str, float | None] = {}
+    for key in rows[0]:
+        measured = [r[key] for r in rows if r.get(key) is not None]
+        out[key] = round(statistics.fmean(measured), 4) if measured else None
+        if len(measured) != len(rows):
+            out[f"{key}_n"] = len(measured)
+    return out
 
 
 def main(argv: Sequence[str] | None = None) -> int:
